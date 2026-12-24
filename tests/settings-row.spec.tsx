@@ -52,6 +52,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   document.body.removeAttribute('data-dsh-bg')
+  document.body.removeAttribute('data-dsh-bg-darkready')
+  delete document.body.dataset.dsDarkTheme
   document.body.style.cssText = ''
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -235,6 +237,83 @@ describe('BackgroundSettingsRow', () => {
     })
     expect((byLocalAny('urlInput') as HTMLInputElement).value).toBe('https://exa')
     delete document.body.dataset.dsDarkTheme
+  })
+
+  it('keeps the dark slot url in the box after a shared-knob save (never writing lightUrl to darkUrl)', async () => {
+    persisted = {
+      ...SECTION,
+      uploadId: '',
+      url: 'https://example.com/light.jpg',
+      darkUploadId: '',
+      darkUrl: 'https://example.com/dark.jpg',
+    }
+    await settingsClient.load()
+    renderRow()
+    await screen.findByText('background.opacity')
+    fireEvent.click(screen.getByRole('button', { name: /background\.schemeDark/ }))
+    const input = byLocalAny('urlInput') as HTMLInputElement
+    expect(input.value).toBe('https://example.com/dark.jpg')
+
+    vi.useFakeTimers()
+    try {
+      const slider = document.querySelector('input[type="range"]') as HTMLInputElement
+      fireEvent.input(slider, { target: { value: '0.5' } })
+      fireEvent.pointerUp(slider)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(persisted.opacity).toBe(0.5)
+      // The box still mirrors the SELECTED (dark) slot, not the light slot.
+      expect(input.value).toBe('https://example.com/dark.jpg')
+      // Pressing Enter afterwards must therefore leave darkUrl intact.
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await vi.advanceTimersByTimeAsync(50)
+      expect(persisted.darkUrl).toBe('https://example.com/dark.jpg')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resyncs the url box on a scheme flip once the typed url has been submitted', async () => {
+    delete document.body.dataset.dsDarkTheme
+    renderRow()
+    await screen.findByText('background.opacity')
+    const input = byLocalAny('urlInput') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'https://example.com/new-light.jpg' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => { expect(persisted.url).toBe('https://example.com/new-light.jpg') })
+
+    // The slot was never hand-picked, so a theme flip moves the selection to
+    // the dark slot and the box follows it once the earlier draft is saved.
+    document.body.dataset.dsDarkTheme = ''
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /background\.schemeDark/ }).getAttribute('aria-pressed')).toBe('true')
+    })
+    expect(input.value).toBe('')
+  })
+
+  it('never overwrites url text typed while a save is still in flight', async () => {
+    persisted = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg' }
+    await settingsClient.load()
+    let release!: (result: SaveResult) => void
+    const gated = new Promise<SaveResult>((resolve) => { release = resolve })
+    settingsClient.save = vi.fn(() => gated)
+    renderRow()
+    await screen.findByText('background.opacity')
+    const input = byLocalAny('urlInput') as HTMLInputElement
+    expect(input.value).toBe('https://example.com/light.jpg')
+
+    vi.useFakeTimers()
+    try {
+      // Fit commits immediately through saveNow (no debounce timer).
+      fireEvent.click(screen.getByRole('button', { name: 'background.contain' }))
+      expect(settingsClient.save).toHaveBeenCalledTimes(1)
+      // Keystrokes typed while the POST is in flight belong to the user.
+      fireEvent.change(input, { target: { value: 'https://example.com/typing.jpg' } })
+      release('ok')
+      await vi.advanceTimersByTimeAsync(50)
+      expect(input.value).toBe('https://example.com/typing.jpg')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('rejects a non-http(s) url with an error and saves nothing', async () => {

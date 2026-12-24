@@ -122,6 +122,20 @@ function withoutSlotSource(section: BackgroundSettings, slot: BackgroundScheme):
   return { ...next, enabled: hasAnySource(next) }
 }
 
+/**
+ * Text the url box mirrors for one slot: its own remote url, or '' when the
+ * slot holds a local upload (the upload badge reports that instead). Reads
+ * ONLY that slot's pair — the light and dark pairs never stand in for each
+ * other in the input box.
+ * @param section - the section to read.
+ * @param slot - the slot the url box currently targets.
+ */
+function slotUrlText(section: BackgroundSettings, slot: BackgroundScheme): string {
+  const uploadId = slot === 'dark' ? section.darkUploadId : section.uploadId
+  if (uploadId !== '') return ''
+  return slot === 'dark' ? section.darkUrl : section.url
+}
+
 /** The one axis a `cover` crop can pan over. A cover crop overflows on at most
  * one axis (the other is flush), which is exactly the axis the user may move
  * the image along. */
@@ -270,6 +284,9 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
   // The url box mirrors the SELECTED slot's remote source; it is re-seeded on
   // every slot switch so two slots' links never leak into each other.
   const [urlText, setUrlText] = useState('')
+  // True while the box holds text differing from the selected slot's saved
+  // url (a draft still being typed). Cleared on slot switch, submit and clear.
+  const urlTouchedRef = useRef(false)
   const [error, setError] = useState('')
   // The host reports the adopted pre-0.1.7 section on the read that migrated
   // it; the notice is one-shot and the user closes it.
@@ -348,7 +365,10 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
     lastSavedRef.current = next
     draftRef.current = next
     setDraft(next)
-    if (!next.uploadId) setUrlText(next.url)
+    // Mirror the SELECTED slot's source (reading next.uploadId/url here wrote
+    // the light slot's link into the dark slot's box), and never overwrite
+    // keystrokes the user typed while the POST was in flight.
+    if (!urlTouchedRef.current) setUrlText(slotUrlText(next, slotRef.current))
   }, [t])
 
   // The latest saveNow, readable from stable callbacks and the unmount
@@ -411,9 +431,8 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
       lastSavedRef.current = snapshot.value
       draftRef.current = snapshot.value
       setDraft(snapshot.value)
-      setUrlText(slotRef.current === 'dark'
-        ? (snapshot.value.darkUploadId !== '' ? '' : snapshot.value.darkUrl)
-        : (snapshot.value.uploadId !== '' ? '' : snapshot.value.url))
+      urlTouchedRef.current = false
+      setUrlText(slotUrlText(snapshot.value, slotRef.current))
       if (previewRef.current) paintPreviewSurface(previewRef.current, snapshot.value, slotRef.current)
     }
   }, [snapshot])
@@ -421,7 +440,6 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
   // Follow a live scheme flip while the user has neither picked a slot by hand
   // nor typed into the url box (a flip must never overwrite a half-typed link
   // — the row is a settings form, not a readout).
-  const urlTouchedRef = useRef(false)
   useEffect(() => {
     if (slotPinned) return
     const observer = new MutationObserver(() => {
@@ -430,9 +448,7 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
       slotRef.current = live
       setSlot(live)
       if (!urlTouchedRef.current) {
-        setUrlText(live === 'dark'
-          ? (draftRef.current.darkUploadId !== '' ? '' : draftRef.current.darkUrl)
-          : (draftRef.current.uploadId !== '' ? '' : draftRef.current.url))
+        setUrlText(slotUrlText(draftRef.current, live))
       }
       if (previewRef.current) paintPreviewSurface(previewRef.current, draftRef.current, live)
     })
@@ -489,8 +505,10 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
     }
     markEditing()
     const next = withSlotSource(draftRef.current, slotRef.current, '', url)
+    urlTouchedRef.current = false
     draftRef.current = next
     setDraft(next)
+    setUrlText(url)
     paintLive(next)
     void saveNow(next)
   }
@@ -500,6 +518,7 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
     const next = withoutSlotSource(draftRef.current, slotRef.current)
     draftRef.current = next
     setDraft(next)
+    urlTouchedRef.current = false
     setUrlText('')
     if (previewRef.current) {
       // Keep the card alive on the other slot's art; only a section that no
@@ -518,6 +537,7 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
     }
     draftRef.current = next
     setDraft(next)
+    urlTouchedRef.current = false
     setUrlText('')
     if (previewRef.current) clearPreviewSurface(previewRef.current)
     paintBackground(next)
@@ -535,9 +555,7 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
     setError('')
     // Seed the url input with the slot's own remote source (an upload in the
     // slot leaves it empty — the upload badge reports it instead).
-    setUrlText(next === 'dark'
-      ? (draftRef.current.darkUploadId !== '' ? '' : draftRef.current.darkUrl)
-      : (draftRef.current.uploadId !== '' ? '' : draftRef.current.url))
+    setUrlText(slotUrlText(draftRef.current, next))
     // The card previews the newly selected slot immediately.
     if (previewRef.current) paintPreviewSurface(previewRef.current, draftRef.current, next)
   }
@@ -821,7 +839,10 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
             value={urlText}
             placeholder={t('background.urlPlaceholder')}
             onKeyDown={(e) => { if (e.key === 'Enter') handleUrlSubmit() }}
-            onChange={(e) => { urlTouchedRef.current = e.currentTarget.value !== ''; setUrlText(e.currentTarget.value) }}
+            onChange={(e) => {
+              urlTouchedRef.current = e.currentTarget.value.trim() !== slotUrlText(draftRef.current, slotRef.current)
+              setUrlText(e.currentTarget.value)
+            }}
           />
           <button
             type="button"
