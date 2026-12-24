@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { apply, inject } from '../src/client/index.ts'
-import { paintBackgroundKnob, paintPreviewSurface } from '../src/client/backdrop.ts'
+import { BackgroundPainter, paintBackgroundKnob, paintPreviewSurface } from '../src/client/backdrop.ts'
 import { settingsClient } from '../src/client/settings-client.ts'
 import {
   BASE_GROUND_SURFACES, BASE_GROUND_SURFACES_DARK, GLASS_ANCHORS, PLATFORM_OVERLAY, PLATFORM_OVERLAY_DARK,
@@ -139,6 +139,7 @@ afterEach(async () => {
   document.body.removeAttribute('data-dsh-bg-darkready')
   delete (HTMLImageElement.prototype as unknown as { complete?: unknown }).complete
   delete (HTMLImageElement.prototype as unknown as { naturalWidth?: unknown }).naturalWidth
+  delete (HTMLImageElement.prototype as unknown as { decode?: unknown }).decode
   delete document.body.dataset.dsDarkTheme
   document.body.style.cssText = ''
   vi.unstubAllGlobals()
@@ -302,25 +303,108 @@ describe('deepseek-harness-background apply', () => {
     delete (HTMLImageElement.prototype as unknown as { decode?: unknown }).decode
   })
 
-  it('ignores a stale load event from a superseded section', async () => {
+  it('ignores stale decode completions from a superseded dark source', async () => {
     section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
-    simulateDecodedImages()
+    // Deferred decode per url so we control the exact completion order of the
+    // superseded dark1 frame and the current dark2 frame.
+    const resolvers = new Map<string, Array<() => void>>()
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: function decode(this: HTMLImageElement): Promise<void> {
+        const src = this.getAttribute('src') ?? ''
+        return new Promise<void>((resolve) => {
+          resolvers.set(src, [...(resolvers.get(src) ?? []), resolve])
+        })
+      },
+    })
     mockFetch()
     await mount()
-    // The section is swapped to a DIFFERENT dark source; the old element's
-    // pending load must not unlock the pairing for the new art.
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // Swap to a new dark source BEFORE dark1 finishes decoding.
     section = { ...SECTION, uploadId: '', url: 'https://example.com/light2.jpg', darkUrl: 'https://example.com/dark2.jpg' }
     await settingsClient.load()
-    await vi.waitFor(() => {
-      expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/dark2.jpg')
-    })
-    const staleReady = document.body.getAttribute('data-dsh-bg-darkready')
-    expect(['on', null]).toContain(staleReady)
-    // Whatever the state, the painted art must match the painted veil pairing
-    // for the CURRENT section — never the previous one's picture.
+    expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/dark2.jpg')
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // dark1 finishes late (after the swap): it must NOT unlock dark2, which
+    // is still undecoded — in dark theme the light2 pairing must hold.
     document.body.dataset.dsDarkTheme = ''
-    const painted = paintedUrl()
-    expect([null, 'https://example.com/dark2.jpg', 'https://example.com/light2.jpg']).toContain(painted)
+    for (const resolve of resolvers.get('https://example.com/dark.jpg') ?? []) resolve()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+    expect(paintedUrl()).toBe('https://example.com/light2.jpg')
+
+    // dark2's own completion unlocks the gate and paints dark2's pixels.
+    for (const resolve of resolvers.get('https://example.com/dark2.jpg') ?? []) resolve()
+    await vi.waitFor(() => {
+      expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    })
+    expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/dark2.jpg')
+    expect(paintedUrl()).toBe('https://example.com/dark2.jpg')
+  })
+
+  it('still unlocks from a pending decode when a shared knob changes while it is in flight', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    let resolveDark!: () => void
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: function decode(this: HTMLImageElement): Promise<void> {
+        if (this.getAttribute('src') === 'https://example.com/dark.jpg') {
+          return new Promise<void>((resolve) => { resolveDark = resolve })
+        }
+        return new Promise<void>(() => {})
+      },
+    })
+    mockFetch()
+    await mount()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // Adjusting a shared knob before the dark frame lands replaces the
+    // painter's settings object (setKnob); it must not orphan the in-flight
+    // decode of the same dark url.
+    paintBackgroundKnob('panelOpacity', 0.4)
+    resolveDark()
+    await vi.waitFor(() => {
+      expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    })
+    document.body.dataset.dsDarkTheme = ''
+    expect(paintedUrl()).toBe('https://example.com/dark.jpg')
+  })
+
+  it('honours a custom uploadBase in the dark readiness gate (load event and decode)', async () => {
+    const s: BackgroundSettings = {
+      ...SECTION, uploadId: 'up-light', url: '', darkUploadId: 'up-dark', darkUrl: '',
+    }
+    // Path 1: unlocked from the dark layer's own load event.
+    const p1 = new BackgroundPainter()
+    try {
+      p1.apply(s, '/custom-base')
+      const dark1 = document.querySelector('img[data-scheme="dark"]') as HTMLImageElement
+      expect(dark1.getAttribute('src')).toBe('/custom-base/image/up-dark')
+      dark1.dispatchEvent(new Event('load'))
+      expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    } finally {
+      p1.dispose()
+    }
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // Path 2: unlocked from decode() resolving after an asynchronous load.
+    const p2 = new BackgroundPainter()
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true, value: () => Promise.resolve(),
+    })
+    try {
+      p2.apply(s, '/custom-base')
+      await vi.waitFor(() => {
+        expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+      })
+      expect(paintedUrl()).toBe('/custom-base/image/up-light')
+      document.body.dataset.dsDarkTheme = ''
+      expect(paintedUrl()).toBe('/custom-base/image/up-dark')
+    } finally {
+      p2.dispose()
+    }
   })
 
   it('treats a single-image section as ready (same art in both schemes)', async () => {

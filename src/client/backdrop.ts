@@ -143,9 +143,9 @@ export class BackgroundPainter {
   private observer: MutationObserver | undefined
   private active = false
   private settings: BackgroundSettings | undefined
-  /** The exact object last passed to apply(), used to drop a stale async
-   *  readiness callback that belongs to a superseded section. */
-  private paintedSettings: BackgroundSettings | undefined
+  /** The upload base of the latest apply(), read by async readiness callbacks
+   *  (created once, they cannot close over one apply call's argument). */
+  private uploadBase: string = BACKGROUND_API_PREFIX
   /** Whether the current section resolves to an actual image source. */
   private hasSource = false
   private readonly savedTokens = new Map<string, string>()
@@ -169,7 +169,7 @@ export class BackgroundPainter {
    */
   apply(settings: BackgroundSettings, uploadBase: string): void {
     this.settings = settings
-    this.paintedSettings = settings
+    this.uploadBase = uploadBase
     if (!settings.enabled) {
       this.dispose()
       return
@@ -229,10 +229,11 @@ export class BackgroundPainter {
         if (scheme === 'dark') {
           el.onload = () => {
             const current = this.settings
-            // Ignore a load that belongs to a section already superseded, and
-            // one that lands for a url this layer no longer holds.
-            if (current === undefined || current !== this.paintedSettings) return
-            if (el.getAttribute('src') !== backgroundImageUrl(current, BACKGROUND_API_PREFIX, 'dark')) return
+            // Ignore a load after dispose, and one that lands for a url this
+            // layer no longer holds. Match on the url (not the section object
+            // identity: setKnob copies settings without changing the source).
+            if (current === undefined) return
+            if (el.getAttribute('src') !== backgroundImageUrl(current, this.uploadBase, 'dark')) return
             document.body.setAttribute(DARK_READY_ATTR, 'on')
           }
         }
@@ -339,14 +340,14 @@ export class BackgroundPainter {
     const el = this.images.dark
     const dark = this.settings === undefined
       ? ''
-      : backgroundImageUrl(this.settings, BACKGROUND_API_PREFIX, 'dark')
+      : backgroundImageUrl(this.settings, this.uploadBase, 'dark')
     if (el === undefined || dark === '') {
       document.body.removeAttribute(DARK_READY_ATTR)
       return
     }
     const light = this.settings === undefined
       ? ''
-      : backgroundImageUrl(this.settings, BACKGROUND_API_PREFIX, 'light')
+      : backgroundImageUrl(this.settings, this.uploadBase, 'light')
     // Falling back to the light art: the two layers are the same picture, so
     // the pairing is visually identical whether or not the flag is set.
     if (dark === light) {
@@ -364,10 +365,10 @@ export class BackgroundPainter {
     if (typeof el.decode !== 'function') return
     // decode() rejects with EncodingError on a source that never loads; it
     // resolves once the frame is cached. Only a resolution may enable the flag,
-    // and only while this is still the section being painted.
+    // and only while the layer still holds the exact url that was decoded.
     try {
       void el.decode().then(() => {
-        if (this.settings !== this.paintedSettings) return
+        if (this.settings === undefined) return
         if (this.images.dark?.getAttribute('src') !== dark) return
         document.body.setAttribute(DARK_READY_ATTR, 'on')
       }).catch(() => {})
