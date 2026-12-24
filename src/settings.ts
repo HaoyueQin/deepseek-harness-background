@@ -143,11 +143,11 @@ export function hasAnySource(settings: BackgroundSettings): boolean {
  * loads; within one scheme exactly one of the id/url pair is set.
  *
  * The pair degrades gracefully in BOTH directions: a scheme with no art of
- * its own falls back to the other scheme's art. A pre-0.7 section (light art
- * only) therefore keeps its single image in either scheme — the dark slot is
- * purely opt-in — and a dark-only section still paints something in light
- * mode instead of handing the shell a transparent frame over a bare page. Only
- * when BOTH pairs are empty does no background render.
+ * its own falls back to the other scheme's art. A section saved before the
+ * dark slot existed (light art only) keeps its single image in either scheme
+ * — the dark slot is purely opt-in — and a dark-only section still paints
+ * something in light mode instead of handing the shell a transparent frame
+ * over a bare page. Only when BOTH pairs are empty does no background render.
  *
  * Everything else (opacity, scrim, glass, fit, framing) is shared by the two
  * schemes — the pair only swaps the art.
