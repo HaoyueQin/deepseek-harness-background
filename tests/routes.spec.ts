@@ -145,6 +145,27 @@ describe('validateSectionBody', () => {
       .toBe('mutually-exclusive-source')
   })
 
+  it('accepts a light source and a dark source in the same section', () => {
+    const home = freshHome()
+    const dark = storeUpload(PNG_BYTES, 'image/png', home).id
+    expect(validateSectionBody({ uploadId: '', url: 'https://example.com/light.jpg', darkUploadId: dark, darkSchemeUrl: '' }, home))
+      .toBeNull()
+  })
+
+  it('rejects a malformed or missing dark source with dark-specific codes', () => {
+    expect(validateSectionBody({ darkSchemeUrl: 'file:///x.png' }, freshHome())).toBe('invalid-dark-url')
+    expect(validateSectionBody({ darkSchemeUrl: 42 }, freshHome())).toBe('invalid-dark-url')
+    expect(validateSectionBody({ darkUploadId: '../escape' }, freshHome())).toBe('invalid-dark-upload-id')
+    expect(validateSectionBody({ darkUploadId: 'up-' + 'a'.repeat(24) }, freshHome())).toBe('upload-not-found')
+  })
+
+  it('rejects a dark pair that sets both sources at once', () => {
+    const home = freshHome()
+    const { id } = storeUpload(PNG_BYTES, 'image/png', home)
+    expect(validateSectionBody({ darkSchemeUrl: 'https://example.com/d.jpg', darkUploadId: id }, home))
+      .toBe('mutually-exclusive-dark-source')
+  })
+
   it('rejects out-of-range numeric knobs before the schema layer', () => {
     expect(validateSectionBody({ scrim: 1.2 }, freshHome())).toBe('invalid-range')
     expect(validateSectionBody({ opacity: -0.1 }, freshHome())).toBe('invalid-range')
@@ -419,6 +440,36 @@ describe('upload pruning (swap / clear deletes the superseded file)', () => {
     })
   })
 
+  it('prunes when the dark slot is replaced and keeps the light upload', async () => {
+    await withServer(async (base, home) => {
+      const light = await postUpload(base, PNG_BYTES, 'image/png')
+      const darkFirst = await postUpload(base, PNG_BYTES, 'image/png')
+      const darkSecond = await postUpload(base, PNG_BYTES, 'image/png')
+      expect(await postSection(base, {
+        enabled: true, uploadId: light, url: '', darkUploadId: darkFirst, darkSchemeUrl: '',
+      })).toBe(200)
+      // Swapping ONLY the dark art must not touch the light upload.
+      expect(await postSection(base, { darkUploadId: darkSecond })).toBe(200)
+      expect(existsSync(pngPath(home, darkFirst))).toBe(false)
+      expect(existsSync(pngPath(home, darkSecond))).toBe(true)
+      expect(existsSync(pngPath(home, light))).toBe(true)
+    })
+  })
+
+  it('keeps an upload that moves from the light slot to the dark slot', async () => {
+    await withServer(async (base, home) => {
+      const id = await postUpload(base, PNG_BYTES, 'image/png')
+      expect(await postSection(base, { enabled: true, uploadId: id, url: '' })).toBe(200)
+      // The same bytes now paint only in the dark scheme: still referenced, so
+      // the prune must not delete the file the dark slot now serves.
+      expect(await postSection(base, { uploadId: '', url: '', darkUploadId: id, darkSchemeUrl: '' })).toBe(200)
+      expect(existsSync(pngPath(home, id))).toBe(true)
+      const after = await getSection(base)
+      expect(after.uploadId).toBe('')
+      expect(after.darkUploadId).toBe(id)
+    })
+  })
+
   it('does not prune when a section write fails validation', async () => {
     await withServer(async (base, home) => {
       const id = await postUpload(base, PNG_BYTES, 'image/png')
@@ -443,6 +494,18 @@ describe('merged-section source exclusivity (partial writes included)', () => {
       const after = await getSection(base)
       expect(after.uploadId).toBe(id)
       expect(after.url).toBe('')
+      expect(existsSync(pngPath(home, id))).toBe(true)
+    })
+  })
+
+  it('rejects a partial write that would leave both DARK sources set after merging', async () => {
+    await withServer(async (base, home) => {
+      const id = await postUpload(base, PNG_BYTES, 'image/png')
+      expect(await postSection(base, { enabled: true, darkUploadId: id, darkSchemeUrl: '' })).toBe(200)
+      expect(await postSection(base, { darkSchemeUrl: 'https://example.com/d.jpg' })).toBe(400)
+      const after = await getSection(base)
+      expect(after.darkUploadId).toBe(id)
+      expect(after.darkSchemeUrl).toBe('')
       expect(existsSync(pngPath(home, id))).toBe(true)
     })
   })

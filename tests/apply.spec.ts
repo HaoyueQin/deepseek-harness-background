@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { apply, inject } from '../src/client/index.ts'
-import { paintBackgroundKnob, paintPreviewSurface } from '../src/client/backdrop.ts'
+import { BackgroundPainter, paintBackgroundKnob, paintPreviewSurface } from '../src/client/backdrop.ts'
 import { settingsClient } from '../src/client/settings-client.ts'
 import {
   BASE_GROUND_SURFACES, BASE_GROUND_SURFACES_DARK, GLASS_ANCHORS, PLATFORM_OVERLAY, PLATFORM_OVERLAY_DARK,
@@ -21,6 +21,8 @@ const SECTION: BackgroundSettings = {
   enabled: true,
   uploadId: 'up-abc',
   url: '',
+  darkUploadId: '',
+  darkSchemeUrl: '',
   opacity: 1,
   scrim: 0.25,
   panelOpacity: 0.15,
@@ -75,14 +77,70 @@ function scrim(): HTMLDivElement | null {
   return document.querySelector('.dsh-bg-scrim') as HTMLDivElement | null
 }
 
+/** One scheme's wallpaper element (the painter keeps both mounted). */
+function layerImg(scheme: 'light' | 'dark'): HTMLImageElement | null {
+  return document.querySelector(`.dsh-bg-layer img[data-scheme="${scheme}"]`) as HTMLImageElement | null
+}
+
+/**
+ * The url the CURRENT scheme actually paints. Both layers stay mounted and the
+ * swap is pure CSS (visibility keyed on `data-ds-dark-theme`), so a test must
+ * ask which layer the stylesheet reveals rather than which one changed src.
+ * jsdom applies the injected stylesheet, so getComputedStyle is authoritative
+ * here — the same signal the browser uses.
+ */
+function paintedUrl(): string | null {
+  for (const scheme of ['light', 'dark'] as const) {
+    const el = layerImg(scheme)
+    if (el === null) continue
+    if (window.getComputedStyle(el).visibility !== 'hidden') return el.getAttribute('src')
+  }
+  return null
+}
+
+/** The single layer element the old single-image design exposed (kept as the
+ *  "the wallpaper exists" probe used by the teardown assertions). */
 function img(): HTMLImageElement | null {
   return document.querySelector('.dsh-bg-layer img') as HTMLImageElement | null
+}
+
+/**
+ * Make jsdom report every wallpaper layer as DECODED.
+ *
+ * jsdom never loads an image, so `complete` is false and `naturalWidth` is 0.
+ * The painter gates the dark pairing on real decode readiness (that gate is
+ * what stops a black veil sitting over the light picture while a large dark
+ * image is still arriving), so a test that wants the pairing must simulate the
+ * state a browser reaches after the image has arrived.
+ */
+function simulateDecodedImages(): void {
+  Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+    configurable: true,
+    get(): boolean { return (this.getAttribute('src') ?? '') !== '' },
+  })
+  Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', {
+    configurable: true,
+    get(): number { return (this.getAttribute('src') ?? '') === '' ? 0 : 1920 },
+  })
+}
+
+/** Pin the readiness attribute the way a completed decode would. */
+async function markDarkReady(): Promise<void> {
+  await settingsClient.load()
+  await vi.waitFor(() => {
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+  })
 }
 
 afterEach(async () => {
   await fiber?.dispose()
   fiber = undefined
   document.body.removeAttribute('data-dsh-bg')
+  document.body.removeAttribute('data-dsh-bg-darkready')
+  document.body.removeAttribute('data-dsh-bg-darkfailed')
+  delete (HTMLImageElement.prototype as unknown as { complete?: unknown }).complete
+  delete (HTMLImageElement.prototype as unknown as { naturalWidth?: unknown }).naturalWidth
+  delete (HTMLImageElement.prototype as unknown as { decode?: unknown }).decode
   delete document.body.dataset.dsDarkTheme
   document.body.style.cssText = ''
   vi.unstubAllGlobals()
@@ -145,7 +203,10 @@ describe('deepseek-harness-background apply', () => {
     const cssTag = document.querySelector('style[data-plugin-css="deepseek-harness-background/styles"]')
     const cssText = cssTag?.textContent ?? ''
     expect(cssText).toContain('rgba(255, 255, 255, var(--bg-scrim')
-    expect(cssText).toContain('body[data-ds-dark-theme] .dsh-bg-scrim')
+    // The black veil is gated on the SAME condition as the dark art, so the two
+    // can never disagree — that shared predicate is the whole fix for "the
+    // light photo just went darker".
+    expect(cssText).toContain('body[data-ds-dark-theme][data-dsh-bg-darkready] .dsh-bg-scrim')
     expect(cssText).toContain('rgba(0, 0, 0, var(--bg-scrim')
   })
 
@@ -176,6 +237,285 @@ describe('deepseek-harness-background apply', () => {
     for (const name of ['.dsh-bg-layer', '.dsh-bg-scrim']) {
       expect(optOuts.some(entry => entry.selector.includes(name)), name).toBe(true)
     }
+  })
+
+  it('warms the decoder for both layers so the next flip paints from a cached frame', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    const decoded: string[] = []
+    // jsdom has no HTMLImageElement.decode; recording the calls is the only
+    // observable side of the warm-up.
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: function decode(this: HTMLImageElement) {
+        decoded.push(this.getAttribute('src') ?? '')
+        return Promise.resolve()
+      },
+    })
+    mockFetch()
+    await mount()
+    // In the light scheme the dark (hidden) layer is warmed; warming both is
+    // harmless and covers editing the light slot from dark mode (below).
+    expect(decoded).toContain('https://example.com/dark.jpg')
+    expect(decoded).toContain('https://example.com/light.jpg')
+  })
+
+  it('warms a light layer replaced while the app is in dark mode', async () => {
+    // Light art has no lightready gate (the light pairing is the CSS default),
+    // so replacing light art from dark mode must pre-decode the hidden light
+    // <img> up front — otherwise the flip back to light decodes on demand.
+    document.body.dataset.dsDarkTheme = ''
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light1.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    simulateDecodedImages()
+    const decoded: string[] = []
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: function decode(this: HTMLImageElement) {
+        decoded.push(this.getAttribute('src') ?? '')
+        return Promise.resolve()
+      },
+    })
+    mockFetch()
+    await mount()
+    expect(decoded).toContain('https://example.com/dark.jpg')
+
+    decoded.length = 0
+    section = { ...section, url: 'https://example.com/light2.jpg' }
+    await settingsClient.load()
+    expect(layerImg('light')?.getAttribute('src')).toBe('https://example.com/light2.jpg')
+    expect(decoded).toContain('https://example.com/light2.jpg')
+  })
+
+  it('keeps the LIGHT pairing while the dark art is still arriving', async () => {
+    // The reported bug: flipping the theme before the dark image had finished
+    // decoding showed a black veil over the light picture, which read as "the
+    // light photo just got darker" and only later became a real swap. The
+    // readiness gate must hold the whole light pairing until the dark frame is
+    // actually there.
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    mockFetch()
+    await mount()
+    // No simulated decode: jsdom reports complete=false/naturalWidth=0, which is
+    // exactly the "still downloading" state a real browser is in for a big PNG.
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+    document.body.dataset.dsDarkTheme = ''
+    // Still the light art under the white veil — no half-swapped state.
+    expect(paintedUrl()).toBe('https://example.com/light.jpg')
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // Once the frame lands, the pairing flips — still with no src change.
+    simulateDecodedImages()
+    await markDarkReady()
+    expect(paintedUrl()).toBe('https://example.com/dark.jpg')
+  })
+
+  it('falls back to light art under the dark black veil when the dark source fails to load', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    mockFetch()
+    await mount()
+    const scrimEl = scrim() as HTMLDivElement
+    expect(document.body.getAttribute('data-dsh-bg-darkfailed')).toBeNull()
+
+    // Still downloading in dark theme: the in-flight protection holds
+    // light art under the white veil (author's intended slow-network gate).
+    document.body.dataset.dsDarkTheme = ''
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+    expect(paintedUrl()).toBe('https://example.com/light.jpg')
+    expect(getComputedStyle(scrimEl).background).toContain('rgba(255, 255, 255')
+
+    // The dark source fails outright: it will never decode, so holding the
+    // white veil forever would put light-theme text contrast over dark UI ink.
+    const darkEl = layerImg('dark') as HTMLImageElement
+    darkEl.dispatchEvent(new Event('error'))
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+    expect(document.body.getAttribute('data-dsh-bg-darkfailed')).toBe('on')
+    expect(paintedUrl()).toBe('https://example.com/light.jpg')
+    expect(getComputedStyle(scrimEl).background).toContain('rgba(0, 0, 0')
+
+    // Light theme is unaffected by the dark failure; dark theme stays on the
+    // black veil across subsequent flips.
+    delete document.body.dataset.dsDarkTheme
+    expect(getComputedStyle(scrimEl).background).toContain('rgba(255, 255, 255')
+    document.body.dataset.dsDarkTheme = ''
+    expect(getComputedStyle(scrimEl).background).toContain('rgba(0, 0, 0')
+  })
+
+  it('clears the dark-failure fallback when the dark source is replaced', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/broken.jpg' }
+    mockFetch()
+    await mount()
+    layerImg('dark')?.dispatchEvent(new Event('error'))
+    document.body.dataset.dsDarkTheme = ''
+    expect(document.body.getAttribute('data-dsh-bg-darkfailed')).toBe('on')
+
+    // Swapping in a new dark url leaves the failed state immediately and
+    // returns to normal readiness-gated loading.
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/fixed.jpg' }
+    await settingsClient.load()
+    await vi.waitFor(() => {
+      expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/fixed.jpg')
+    })
+    expect(document.body.getAttribute('data-dsh-bg-darkfailed')).toBeNull()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    simulateDecodedImages()
+    await markDarkReady()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    expect(paintedUrl()).toBe('https://example.com/fixed.jpg')
+    expect(getComputedStyle(scrim() as HTMLDivElement).background).toContain('rgba(0, 0, 0')
+  })
+
+  it('unlocks the dark pairing from the dark layer\'s own load event', async () => {
+    // Belt to decode()'s braces: on an engine where decode() is unavailable or
+    // was requested too early, the img's own `load` must still unlock the
+    // dark pairing the moment the frame exists.
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true, value: () => Promise.reject(new Error('too early')),
+    })
+    // No simulateDecodedImages(): the engine reports "not loaded yet", which is
+    // the state in which decode() rejects too.
+    mockFetch()
+    await mount()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+    // The frame arrives: `load` fires on the real element.
+    simulateDecodedImages()
+    layerImg('dark')?.dispatchEvent(new Event('load'))
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    document.body.dataset.dsDarkTheme = ''
+    expect(paintedUrl()).toBe('https://example.com/dark.jpg')
+    delete (HTMLImageElement.prototype as unknown as { decode?: unknown }).decode
+  })
+
+  it('ignores stale decode completions from a superseded dark source', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    // Deferred decode per url so we control the exact completion order of the
+    // superseded dark1 frame and the current dark2 frame.
+    const resolvers = new Map<string, Array<() => void>>()
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: function decode(this: HTMLImageElement): Promise<void> {
+        const src = this.getAttribute('src') ?? ''
+        return new Promise<void>((resolve) => {
+          resolvers.set(src, [...(resolvers.get(src) ?? []), resolve])
+        })
+      },
+    })
+    mockFetch()
+    await mount()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // Swap to a new dark source BEFORE dark1 finishes decoding.
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light2.jpg', darkSchemeUrl: 'https://example.com/dark2.jpg' }
+    await settingsClient.load()
+    expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/dark2.jpg')
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // dark1 finishes late (after the swap): it must NOT unlock dark2, which
+    // is still undecoded — in dark theme the light2 pairing must hold.
+    document.body.dataset.dsDarkTheme = ''
+    for (const resolve of resolvers.get('https://example.com/dark.jpg') ?? []) resolve()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+    expect(paintedUrl()).toBe('https://example.com/light2.jpg')
+
+    // dark2's own completion unlocks the gate and paints dark2's pixels.
+    for (const resolve of resolvers.get('https://example.com/dark2.jpg') ?? []) resolve()
+    await vi.waitFor(() => {
+      expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    })
+    expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/dark2.jpg')
+    expect(paintedUrl()).toBe('https://example.com/dark2.jpg')
+  })
+
+  it('still unlocks from a pending decode when a shared knob changes while it is in flight', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    let resolveDark!: () => void
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: function decode(this: HTMLImageElement): Promise<void> {
+        if (this.getAttribute('src') === 'https://example.com/dark.jpg') {
+          return new Promise<void>((resolve) => { resolveDark = resolve })
+        }
+        return new Promise<void>(() => {})
+      },
+    })
+    mockFetch()
+    await mount()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // Adjusting a shared knob before the dark frame lands replaces the
+    // painter's settings object (setKnob); it must not orphan the in-flight
+    // decode of the same dark url.
+    paintBackgroundKnob('panelOpacity', 0.4)
+    resolveDark()
+    await vi.waitFor(() => {
+      expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    })
+    document.body.dataset.dsDarkTheme = ''
+    expect(paintedUrl()).toBe('https://example.com/dark.jpg')
+  })
+
+  it('honours a custom uploadBase in the dark readiness gate (load event and decode)', async () => {
+    const s: BackgroundSettings = {
+      ...SECTION, uploadId: 'up-light', url: '', darkUploadId: 'up-dark', darkSchemeUrl: '',
+    }
+    // Path 1: unlocked from the dark layer's own load event.
+    const p1 = new BackgroundPainter()
+    try {
+      p1.apply(s, '/custom-base')
+      const dark1 = document.querySelector('img[data-scheme="dark"]') as HTMLImageElement
+      expect(dark1.getAttribute('src')).toBe('/custom-base/image/up-dark')
+      dark1.dispatchEvent(new Event('load'))
+      expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    } finally {
+      p1.dispose()
+    }
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    // Path 2: unlocked from decode() resolving after an asynchronous load.
+    const p2 = new BackgroundPainter()
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true, value: () => Promise.resolve(),
+    })
+    try {
+      p2.apply(s, '/custom-base')
+      await vi.waitFor(() => {
+        expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+      })
+      expect(paintedUrl()).toBe('/custom-base/image/up-light')
+      document.body.dataset.dsDarkTheme = ''
+      expect(paintedUrl()).toBe('/custom-base/image/up-dark')
+    } finally {
+      p2.dispose()
+    }
+  })
+
+  it('treats a single-image section as ready (same art in both schemes)', async () => {
+    // No dark art of its own: both layers resolve to the light url, so the dark
+    // pairing paints the identical picture and is safe to enable immediately.
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/only.jpg' }
+    mockFetch()
+    await mount()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    document.body.dataset.dsDarkTheme = ''
+    expect(paintedUrl()).toBe('https://example.com/only.jpg')
+  })
+
+  it('keeps the wallpaper swap out of the JS observer path', async () => {
+    // A regression guard: the swap must be decidable by CSS alone. If a future
+    // change re-introduces an observer-driven repaint of the art, the veil can
+    // once again turn dark while the light picture is still on screen.
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    simulateDecodedImages()
+    mockFetch()
+    await mount()
+    await markDarkReady()
+    const before = layerImg('dark')?.getAttribute('src')
+    // Flipping the attribute is the whole trigger.
+    document.body.dataset.dsDarkTheme = ''
+    expect(paintedUrl()).toBe('https://example.com/dark.jpg')
+    // Nothing about the DOM changed underneath the flip.
+    expect(layerImg('dark')?.getAttribute('src')).toBe(before)
   })
 
   it('repaints the glass tokens when the theme flips (observer)', async () => {
@@ -211,11 +551,96 @@ describe('deepseek-harness-background apply', () => {
     expect(document.body.style.getPropertyValue('--bg-glass-blur')).toBe('0px')
   })
 
+  it('paints the dark art on a scheme flip, with no JS in the swap path', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    simulateDecodedImages()
+    mockFetch()
+    await mount()
+    await markDarkReady()
+    // BOTH layers are already mounted with their art: nothing has to be
+    // fetched, decoded or created when the theme flips.
+    expect(layerImg('light')?.getAttribute('src')).toBe('https://example.com/light.jpg')
+    expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/dark.jpg')
+    expect(paintedUrl()).toBe('https://example.com/light.jpg')
+
+    // Dark scheme → the CSS gate reveals the dark layer in the same style pass
+    // that re-tints the scrim. Asserted on computed visibility (what the
+    // browser paints), NOT on a src mutation, because the swap must not depend
+    // on any observer callback.
+    document.body.dataset.dsDarkTheme = ''
+    expect(paintedUrl()).toBe('https://example.com/dark.jpg')
+
+    // Back to light → the light layer returns, still without touching src.
+    delete document.body.dataset.dsDarkTheme
+    expect(paintedUrl()).toBe('https://example.com/light.jpg')
+  })
+
+  it('swaps the veil and the art together (never a dark veil over light art)', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
+    simulateDecodedImages()
+    mockFetch()
+    await mount()
+    await markDarkReady()
+    const css = document.querySelector('style[data-plugin-css="deepseek-harness-background/styles"]')?.textContent ?? ''
+    // Both the veil colour and the layer visibility must be keyed on the SAME
+    // attribute in the SAME stylesheet — that is what makes the flip atomic.
+    // A JS-driven swap (observer + fetch) is what used to let the veil turn
+    // dark while the light art was still on screen.
+    expect(css).toMatch(/body\[data-ds-dark-theme\]\[data-dsh-bg-darkready\] \.dsh-bg-scrim/)
+    expect(css).toMatch(/body\[data-ds-dark-theme\]\[data-dsh-bg-darkready\] \.dsh-bg-layer \.dsh-bg-image\[data-scheme="dark"\]/)
+    expect(css).toMatch(/body\[data-ds-dark-theme\]\[data-dsh-bg-darkready\] \.dsh-bg-layer \.dsh-bg-image\[data-scheme="light"\]/)
+    // And no observer-driven repaint is registered for the art: flipping the
+    // attribute alone must be enough.
+    document.body.dataset.dsDarkTheme = ''
+    expect(paintedUrl()).toBe('https://example.com/dark.jpg')
+  })
+
+  it('paints the dark art in light mode when only the dark slot is set', async () => {
+    // Symmetric fallback: a dark-only section must never hand the shell a
+    // transparent frame over a bare page.
+    section = { ...SECTION, uploadId: '', url: '', darkUploadId: '', darkSchemeUrl: 'https://example.com/dark-only.jpg' }
+    mockFetch()
+    await mount()
+    // Both layers point at the one picture, so either scheme paints it.
+    expect(paintedUrl()).toBe('https://example.com/dark-only.jpg')
+    expect(document.body.getAttribute('data-dsh-bg')).toBe('on')
+  })
+
+  it('keeps the light image in dark mode when no dark art is set', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/only.jpg', darkUploadId: '', darkSchemeUrl: '' }
+    mockFetch()
+    await mount()
+    document.body.dataset.dsDarkTheme = ''
+    await vi.waitFor(() => {
+      expect(document.body.style.getPropertyValue('--dsw-specific-input-major')).not.toBe('')
+    })
+    // The fallback resolves both layers to the same url, so the flip paints
+    // the identical picture: invisible regardless of the stylesheet.
+    expect(layerImg('light')?.getAttribute('src')).toBe('https://example.com/only.jpg')
+    expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/only.jpg')
+    expect(paintedUrl()).toBe('https://example.com/only.jpg')
+    expect(document.body.getAttribute('data-dsh-bg')).toBe('on')
+  })
+
+  it('paints from the dark pair when the app starts in the dark scheme', async () => {
+    document.body.dataset.dsDarkTheme = ''
+    section = {
+      ...SECTION, uploadId: '', url: 'https://example.com/light.jpg',
+      darkUploadId: 'up-dark', darkSchemeUrl: '',
+    }
+    simulateDecodedImages()
+    mockFetch()
+    await mount()
+    await markDarkReady()
+    expect(layerImg('dark')?.getAttribute('src')).toContain('/api/bg-wallpaper/image/up-dark')
+    expect(paintedUrl()).toContain('/api/bg-wallpaper/image/up-dark')
+  })
+
   it('renders a URL source directly when no upload is selected', async () => {
     section = { ...SECTION, uploadId: '', url: 'https://example.com/a.jpg' }
     mockFetch()
     await mount()
-    expect(img()?.src).toBe('https://example.com/a.jpg')
+    expect(layerImg('light')?.getAttribute('src')).toBe('https://example.com/a.jpg')
   })
 
   it('releases the frame tokens when enabled without any wallpaper source', async () => {
