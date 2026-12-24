@@ -239,7 +239,7 @@ describe('deepseek-harness-background apply', () => {
     }
   })
 
-  it('warms the decoder for the hidden layer so the next flip paints instantly', async () => {
+  it('warms the decoder for both layers so the next flip paints from a cached frame', async () => {
     section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
     const decoded: string[] = []
     // jsdom has no HTMLImageElement.decode; recording the calls is the only
@@ -253,10 +253,36 @@ describe('deepseek-harness-background apply', () => {
     })
     mockFetch()
     await mount()
-    // Light scheme paints the light layer, so the DARK one is warmed.
+    // In the light scheme the dark (hidden) layer is warmed; warming both is
+    // harmless and covers editing the light slot from dark mode (below).
     expect(decoded).toContain('https://example.com/dark.jpg')
-    expect(decoded).not.toContain('https://example.com/light.jpg')
-    delete (HTMLImageElement.prototype as unknown as { decode?: unknown }).decode
+    expect(decoded).toContain('https://example.com/light.jpg')
+  })
+
+  it('warms a light layer replaced while the app is in dark mode', async () => {
+    // Light art has no lightready gate (the light pairing is the CSS default),
+    // so replacing light art from dark mode must pre-decode the hidden light
+    // <img> up front — otherwise the flip back to light decodes on demand.
+    document.body.dataset.dsDarkTheme = ''
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light1.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    simulateDecodedImages()
+    const decoded: string[] = []
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: function decode(this: HTMLImageElement) {
+        decoded.push(this.getAttribute('src') ?? '')
+        return Promise.resolve()
+      },
+    })
+    mockFetch()
+    await mount()
+    expect(decoded).toContain('https://example.com/dark.jpg')
+
+    decoded.length = 0
+    section = { ...section, url: 'https://example.com/light2.jpg' }
+    await settingsClient.load()
+    expect(layerImg('light')?.getAttribute('src')).toBe('https://example.com/light2.jpg')
+    expect(decoded).toContain('https://example.com/light2.jpg')
   })
 
   it('keeps the LIGHT pairing while the dark art is still arriving', async () => {

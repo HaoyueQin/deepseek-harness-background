@@ -333,7 +333,23 @@ export class BackgroundPainter {
       if (scheme === 'dark') document.body.removeAttribute(DARK_FAILED_ATTR)
       el.src = url
     }
+    // Warm the light layer too: light art is the CSS default (no lightready
+    // gate), so a light image swapped in while the app is in dark mode must be
+    // decoded ahead of the flip back to light. The dark layer's decode() warm-up
+    // lives inside markDarkReadyWhenDecoded() (runs once, also drives the flag).
+    this.warmDecoder(this.images.light)
     this.markDarkReadyWhenDecoded()
+  }
+
+  /** Kick the browser's decoder for one layer (best effort; never rejects out). */
+  private warmDecoder(el: HTMLImageElement | undefined): void {
+    if (el === undefined || (el.getAttribute('src') ?? '') === '') return
+    if (typeof el.decode !== 'function') return
+    try {
+      void el.decode().catch(() => {})
+    } catch {
+      // Detached element: skip warm-up; load will decode normally when shown.
+    }
   }
 
   /**
