@@ -33,6 +33,19 @@ export const GLASS_ATTR = 'data-dsh-bg-glass'
 export const DARK_READY_ATTR = 'data-dsh-bg-darkready'
 
 /**
+ * Body attribute the painter sets when the dark layer's source fails outright
+ * (`error` event — a 404, a dead link, a network failure) rather than merely
+ * still downloading. Unlike the slow-network window (which holds the whole
+ * light pairing, white veil included), a dead dark source will never become
+ * ready: under a dark theme we stop holding the white veil (which light-theme
+ * text contrast cannot survive under dark UI ink) and paint the dark black
+ * veil over the fallback light art — the same pairing a single-image section
+ * has always had in dark mode. Cleared as soon as the dark src changes or a
+ * dark frame decodes, or when dark merely falls back to the light art.
+ */
+export const DARK_FAILED_ATTR = 'data-dsh-bg-darkfailed'
+
+/**
  * The backdrop CSS. The wallpaper is a fixed `z-index:-2` element (below the
  * scrim at `-1`, below the UI). While active, the app frame + sidebar fills
  * turn transparent so all columns share one backdrop.
@@ -142,15 +155,17 @@ export const BACKGROUND_CSS = `
   }
   /* Scrim is theme-aware: a WHITE veil over the light art (it lifts the picture
      toward the near-white surface so dark text keeps contrast) and a BLACK veil
-     over the dark art (it dims the picture so light text keeps contrast). It is
-     keyed on the SAME two attributes as the layers above, in the same
-     stylesheet, so the veil is always the one that belongs to the picture
-     actually on screen. */
+     in dark theme. While the dark frame is merely still arriving the black veil
+     is keyed on the SAME predicate as the dark layer (dark art and black veil
+     swap in one pass); once the dark source has FAILED outright
+     (data-dsh-bg-darkfailed) it stops waiting and applies the dark veil over
+     the fallback light art so dark-theme light text stays readable. */
   .dsh-bg-scrim {
     position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background: rgba(255, 255, 255, var(--bg-scrim, 0.25));
   }
-  body[data-ds-dark-theme][data-dsh-bg-darkready] .dsh-bg-scrim {
+  body[data-ds-dark-theme][data-dsh-bg-darkready] .dsh-bg-scrim,
+  body[data-ds-dark-theme][data-dsh-bg-darkfailed] .dsh-bg-scrim {
     background: rgba(0, 0, 0, var(--bg-scrim, 0.25));
   }
   /* Desktop window drag: the shell marks a chrome row \`data-window-drag\` and

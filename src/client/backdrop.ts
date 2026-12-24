@@ -10,7 +10,9 @@
  * the `data-ds-dark-theme` observer is disconnected.
  */
 
-import { ACTIVE_ATTR, DARK_READY_ATTR, GLASS_ATTR, injectBackgroundCss } from './background-css.ts'
+import {
+  ACTIVE_ATTR, DARK_FAILED_ATTR, DARK_READY_ATTR, GLASS_ATTR, injectBackgroundCss,
+} from './background-css.ts'
 import {
   BACKGROUND_API_PREFIX, backgroundSourceUrl,
   type BackgroundScheme, type BackgroundSettings,
@@ -192,6 +194,7 @@ export class BackgroundPainter {
       this.removeLayers()
       document.body.removeAttribute(ACTIVE_ATTR)
       document.body.removeAttribute(DARK_READY_ATTR)
+      document.body.removeAttribute(DARK_FAILED_ATTR)
       return
     }
 
@@ -221,6 +224,17 @@ export class BackgroundPainter {
           el.dataset.failed = '1'
           el.style.visibility = 'hidden'
           console.warn('[deepseek-harness-background] wallpaper image failed to load:', el.getAttribute('src'))
+          if (scheme === 'dark') {
+            // A dead dark source will never decode: release the white-veil
+            // hold so dark theme paints light fallback art under the black
+            // veil instead of white-on-white (see DARK_FAILED_ATTR).
+            const current = this.settings
+            if (current !== undefined
+              && el.getAttribute('src') === backgroundImageUrl(current, this.uploadBase, 'dark')) {
+              document.body.removeAttribute(DARK_READY_ATTR)
+              document.body.setAttribute(DARK_FAILED_ATTR, 'on')
+            }
+          }
         }
         // A DARK layer that finishes loading must unlock the dark pairing
         // immediately, without waiting for some unrelated re-apply. This is the
@@ -234,6 +248,7 @@ export class BackgroundPainter {
             // identity: setKnob copies settings without changing the source).
             if (current === undefined) return
             if (el.getAttribute('src') !== backgroundImageUrl(current, this.uploadBase, 'dark')) return
+            document.body.removeAttribute(DARK_FAILED_ATTR)
             document.body.setAttribute(DARK_READY_ATTR, 'on')
           }
         }
@@ -312,6 +327,10 @@ export class BackgroundPainter {
       if (el.getAttribute('src') === url) continue
       delete el.dataset.failed
       el.style.visibility = ''
+      // A replaced dark source gets a fresh attempt: drop any prior failure
+      // fallback and return to the in-flight white-veil protection until the
+      // new frame decodes.
+      if (scheme === 'dark') document.body.removeAttribute(DARK_FAILED_ATTR)
       el.src = url
     }
     this.markDarkReadyWhenDecoded()
@@ -343,6 +362,7 @@ export class BackgroundPainter {
       : backgroundImageUrl(this.settings, this.uploadBase, 'dark')
     if (el === undefined || dark === '') {
       document.body.removeAttribute(DARK_READY_ATTR)
+      document.body.removeAttribute(DARK_FAILED_ATTR)
       return
     }
     const light = this.settings === undefined
@@ -351,6 +371,7 @@ export class BackgroundPainter {
     // Falling back to the light art: the two layers are the same picture, so
     // the pairing is visually identical whether or not the flag is set.
     if (dark === light) {
+      document.body.removeAttribute(DARK_FAILED_ATTR)
       document.body.setAttribute(DARK_READY_ATTR, 'on')
       return
     }
@@ -358,8 +379,12 @@ export class BackgroundPainter {
     // naturalWidth > 0 rules out the broken-image state (complete is true for
     // a 404 too, and that must not enable the dark pairing).
     const decodedNow = el.complete && el.naturalWidth > 0
-    if (decodedNow) document.body.setAttribute(DARK_READY_ATTR, 'on')
-    else document.body.removeAttribute(DARK_READY_ATTR)
+    if (decodedNow) {
+      document.body.removeAttribute(DARK_FAILED_ATTR)
+      document.body.setAttribute(DARK_READY_ATTR, 'on')
+    } else {
+      document.body.removeAttribute(DARK_READY_ATTR)
+    }
 
     // Older engines and non-browser environments (jsdom) have no decode().
     if (typeof el.decode !== 'function') return
@@ -370,6 +395,7 @@ export class BackgroundPainter {
       void el.decode().then(() => {
         if (this.settings === undefined) return
         if (this.images.dark?.getAttribute('src') !== dark) return
+        document.body.removeAttribute(DARK_FAILED_ATTR)
         document.body.setAttribute(DARK_READY_ATTR, 'on')
       }).catch(() => {})
     } catch {
@@ -519,6 +545,7 @@ export class BackgroundPainter {
     document.body.removeAttribute(ACTIVE_ATTR)
     document.body.removeAttribute(GLASS_ATTR)
     document.body.removeAttribute(DARK_READY_ATTR)
+    document.body.removeAttribute(DARK_FAILED_ATTR)
     for (const [prop, value] of this.savedTokens) s.setProperty(prop, value)
     for (const [prop, value] of this.savedVars) s.setProperty(prop, value)
     this.savedTokens.clear()

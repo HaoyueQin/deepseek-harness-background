@@ -137,6 +137,7 @@ afterEach(async () => {
   fiber = undefined
   document.body.removeAttribute('data-dsh-bg')
   document.body.removeAttribute('data-dsh-bg-darkready')
+  document.body.removeAttribute('data-dsh-bg-darkfailed')
   delete (HTMLImageElement.prototype as unknown as { complete?: unknown }).complete
   delete (HTMLImageElement.prototype as unknown as { naturalWidth?: unknown }).naturalWidth
   delete (HTMLImageElement.prototype as unknown as { decode?: unknown }).decode
@@ -279,6 +280,62 @@ describe('deepseek-harness-background apply', () => {
     simulateDecodedImages()
     await markDarkReady()
     expect(paintedUrl()).toBe('https://example.com/dark.jpg')
+  })
+
+  it('falls back to light art under the dark black veil when the dark source fails to load', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    mockFetch()
+    await mount()
+    const scrimEl = scrim() as HTMLDivElement
+    expect(document.body.getAttribute('data-dsh-bg-darkfailed')).toBeNull()
+
+    // Still downloading in dark theme: the in-flight protection holds
+    // light art under the white veil (author's intended slow-network gate).
+    document.body.dataset.dsDarkTheme = ''
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+    expect(paintedUrl()).toBe('https://example.com/light.jpg')
+    expect(getComputedStyle(scrimEl).background).toContain('rgba(255, 255, 255')
+
+    // The dark source fails outright: it will never decode, so holding the
+    // white veil forever would put light-theme text contrast over dark UI ink.
+    const darkEl = layerImg('dark') as HTMLImageElement
+    darkEl.dispatchEvent(new Event('error'))
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+    expect(document.body.getAttribute('data-dsh-bg-darkfailed')).toBe('on')
+    expect(paintedUrl()).toBe('https://example.com/light.jpg')
+    expect(getComputedStyle(scrimEl).background).toContain('rgba(0, 0, 0')
+
+    // Light theme is unaffected by the dark failure; dark theme stays on the
+    // black veil across subsequent flips.
+    delete document.body.dataset.dsDarkTheme
+    expect(getComputedStyle(scrimEl).background).toContain('rgba(255, 255, 255')
+    document.body.dataset.dsDarkTheme = ''
+    expect(getComputedStyle(scrimEl).background).toContain('rgba(0, 0, 0')
+  })
+
+  it('clears the dark-failure fallback when the dark source is replaced', async () => {
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/broken.jpg' }
+    mockFetch()
+    await mount()
+    layerImg('dark')?.dispatchEvent(new Event('error'))
+    document.body.dataset.dsDarkTheme = ''
+    expect(document.body.getAttribute('data-dsh-bg-darkfailed')).toBe('on')
+
+    // Swapping in a new dark url leaves the failed state immediately and
+    // returns to normal readiness-gated loading.
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/fixed.jpg' }
+    await settingsClient.load()
+    await vi.waitFor(() => {
+      expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/fixed.jpg')
+    })
+    expect(document.body.getAttribute('data-dsh-bg-darkfailed')).toBeNull()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
+
+    simulateDecodedImages()
+    await markDarkReady()
+    expect(document.body.getAttribute('data-dsh-bg-darkready')).toBe('on')
+    expect(paintedUrl()).toBe('https://example.com/fixed.jpg')
+    expect(getComputedStyle(scrim() as HTMLDivElement).background).toContain('rgba(0, 0, 0')
   })
 
   it('unlocks the dark pairing from the dark layer\'s own load event', async () => {
