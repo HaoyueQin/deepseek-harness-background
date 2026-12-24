@@ -22,7 +22,7 @@ const SECTION: BackgroundSettings = {
   uploadId: 'up-abc',
   url: '',
   darkUploadId: '',
-  darkUrl: '',
+  darkSchemeUrl: '',
   opacity: 1,
   scrim: 0.25,
   panelOpacity: 0.15,
@@ -240,7 +240,7 @@ describe('deepseek-harness-background apply', () => {
   })
 
   it('warms the decoder for both layers so the next flip paints from a cached frame', async () => {
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     const decoded: string[] = []
     // jsdom has no HTMLImageElement.decode; recording the calls is the only
     // observable side of the warm-up.
@@ -264,7 +264,7 @@ describe('deepseek-harness-background apply', () => {
     // so replacing light art from dark mode must pre-decode the hidden light
     // <img> up front — otherwise the flip back to light decodes on demand.
     document.body.dataset.dsDarkTheme = ''
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light1.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light1.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     simulateDecodedImages()
     const decoded: string[] = []
     Object.defineProperty(HTMLImageElement.prototype, 'decode', {
@@ -291,7 +291,7 @@ describe('deepseek-harness-background apply', () => {
     // light photo just got darker" and only later became a real swap. The
     // readiness gate must hold the whole light pairing until the dark frame is
     // actually there.
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     mockFetch()
     await mount()
     // No simulated decode: jsdom reports complete=false/naturalWidth=0, which is
@@ -309,7 +309,7 @@ describe('deepseek-harness-background apply', () => {
   })
 
   it('falls back to light art under the dark black veil when the dark source fails to load', async () => {
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     mockFetch()
     await mount()
     const scrimEl = scrim() as HTMLDivElement
@@ -340,7 +340,7 @@ describe('deepseek-harness-background apply', () => {
   })
 
   it('clears the dark-failure fallback when the dark source is replaced', async () => {
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/broken.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/broken.jpg' }
     mockFetch()
     await mount()
     layerImg('dark')?.dispatchEvent(new Event('error'))
@@ -349,7 +349,7 @@ describe('deepseek-harness-background apply', () => {
 
     // Swapping in a new dark url leaves the failed state immediately and
     // returns to normal readiness-gated loading.
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/fixed.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/fixed.jpg' }
     await settingsClient.load()
     await vi.waitFor(() => {
       expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/fixed.jpg')
@@ -368,7 +368,7 @@ describe('deepseek-harness-background apply', () => {
     // Belt to decode()'s braces: on an engine where decode() is unavailable or
     // was requested too early, the img's own `load` must still unlock the
     // dark pairing the moment the frame exists.
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     Object.defineProperty(HTMLImageElement.prototype, 'decode', {
       configurable: true, value: () => Promise.reject(new Error('too early')),
     })
@@ -387,7 +387,7 @@ describe('deepseek-harness-background apply', () => {
   })
 
   it('ignores stale decode completions from a superseded dark source', async () => {
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     // Deferred decode per url so we control the exact completion order of the
     // superseded dark1 frame and the current dark2 frame.
     const resolvers = new Map<string, Array<() => void>>()
@@ -405,7 +405,7 @@ describe('deepseek-harness-background apply', () => {
     expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
 
     // Swap to a new dark source BEFORE dark1 finishes decoding.
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light2.jpg', darkUrl: 'https://example.com/dark2.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light2.jpg', darkSchemeUrl: 'https://example.com/dark2.jpg' }
     await settingsClient.load()
     expect(layerImg('dark')?.getAttribute('src')).toBe('https://example.com/dark2.jpg')
     expect(document.body.getAttribute('data-dsh-bg-darkready')).toBeNull()
@@ -428,7 +428,7 @@ describe('deepseek-harness-background apply', () => {
   })
 
   it('still unlocks from a pending decode when a shared knob changes while it is in flight', async () => {
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     let resolveDark!: () => void
     Object.defineProperty(HTMLImageElement.prototype, 'decode', {
       configurable: true,
@@ -457,7 +457,7 @@ describe('deepseek-harness-background apply', () => {
 
   it('honours a custom uploadBase in the dark readiness gate (load event and decode)', async () => {
     const s: BackgroundSettings = {
-      ...SECTION, uploadId: 'up-light', url: '', darkUploadId: 'up-dark', darkUrl: '',
+      ...SECTION, uploadId: 'up-light', url: '', darkUploadId: 'up-dark', darkSchemeUrl: '',
     }
     // Path 1: unlocked from the dark layer's own load event.
     const p1 = new BackgroundPainter()
@@ -505,7 +505,7 @@ describe('deepseek-harness-background apply', () => {
     // A regression guard: the swap must be decidable by CSS alone. If a future
     // change re-introduces an observer-driven repaint of the art, the veil can
     // once again turn dark while the light picture is still on screen.
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     simulateDecodedImages()
     mockFetch()
     await mount()
@@ -552,7 +552,7 @@ describe('deepseek-harness-background apply', () => {
   })
 
   it('paints the dark art on a scheme flip, with no JS in the swap path', async () => {
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     simulateDecodedImages()
     mockFetch()
     await mount()
@@ -576,7 +576,7 @@ describe('deepseek-harness-background apply', () => {
   })
 
   it('swaps the veil and the art together (never a dark veil over light art)', async () => {
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkUrl: 'https://example.com/dark.jpg' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/light.jpg', darkSchemeUrl: 'https://example.com/dark.jpg' }
     simulateDecodedImages()
     mockFetch()
     await mount()
@@ -598,7 +598,7 @@ describe('deepseek-harness-background apply', () => {
   it('paints the dark art in light mode when only the dark slot is set', async () => {
     // Symmetric fallback: a dark-only section must never hand the shell a
     // transparent frame over a bare page.
-    section = { ...SECTION, uploadId: '', url: '', darkUploadId: '', darkUrl: 'https://example.com/dark-only.jpg' }
+    section = { ...SECTION, uploadId: '', url: '', darkUploadId: '', darkSchemeUrl: 'https://example.com/dark-only.jpg' }
     mockFetch()
     await mount()
     // Both layers point at the one picture, so either scheme paints it.
@@ -607,7 +607,7 @@ describe('deepseek-harness-background apply', () => {
   })
 
   it('keeps the light image in dark mode when no dark art is set', async () => {
-    section = { ...SECTION, uploadId: '', url: 'https://example.com/only.jpg', darkUploadId: '', darkUrl: '' }
+    section = { ...SECTION, uploadId: '', url: 'https://example.com/only.jpg', darkUploadId: '', darkSchemeUrl: '' }
     mockFetch()
     await mount()
     document.body.dataset.dsDarkTheme = ''
@@ -626,7 +626,7 @@ describe('deepseek-harness-background apply', () => {
     document.body.dataset.dsDarkTheme = ''
     section = {
       ...SECTION, uploadId: '', url: 'https://example.com/light.jpg',
-      darkUploadId: 'up-dark', darkUrl: '',
+      darkUploadId: 'up-dark', darkSchemeUrl: '',
     }
     simulateDecodedImages()
     mockFetch()

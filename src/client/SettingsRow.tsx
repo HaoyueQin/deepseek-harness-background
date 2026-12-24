@@ -54,7 +54,7 @@ const DEFAULTS: BackgroundSettings = {
   uploadId: '',
   url: '',
   darkUploadId: '',
-  darkUrl: '',
+  darkSchemeUrl: '',
   opacity: DEFAULT_OPACITY,
   scrim: DEFAULT_SCRIM,
   panelOpacity: DEFAULT_PANEL_OPACITY,
@@ -103,7 +103,7 @@ function withSlotSource(
   url: string,
 ): BackgroundSettings {
   return slot === 'dark'
-    ? { ...section, darkUploadId: uploadId, darkUrl: url, enabled: true }
+    ? { ...section, darkUploadId: uploadId, darkSchemeUrl: url, enabled: true }
     : { ...section, uploadId, url, enabled: true }
 }
 
@@ -117,7 +117,7 @@ function withSlotSource(
  */
 function withoutSlotSource(section: BackgroundSettings, slot: BackgroundScheme): BackgroundSettings {
   const next = slot === 'dark'
-    ? { ...section, darkUploadId: '', darkUrl: '' }
+    ? { ...section, darkUploadId: '', darkSchemeUrl: '' }
     : { ...section, uploadId: '', url: '' }
   return { ...next, enabled: hasAnySource(next) }
 }
@@ -133,7 +133,7 @@ function withoutSlotSource(section: BackgroundSettings, slot: BackgroundScheme):
 function slotUrlText(section: BackgroundSettings, slot: BackgroundScheme): string {
   const uploadId = slot === 'dark' ? section.darkUploadId : section.uploadId
   if (uploadId !== '') return ''
-  return slot === 'dark' ? section.darkUrl : section.url
+  return slot === 'dark' ? section.darkSchemeUrl : section.url
 }
 
 /** The one axis a `cover` crop can pan over. A cover crop overflows on at most
@@ -166,7 +166,7 @@ function readSnapshot(): SettingsSnapshot {
 /** Field-wise equality for distinguishing our own saves from external changes. */
 function sameSettings(a: BackgroundSettings, b: BackgroundSettings): boolean {
   return a.enabled === b.enabled && a.uploadId === b.uploadId && a.url === b.url
-    && a.darkUploadId === b.darkUploadId && a.darkUrl === b.darkUrl
+    && a.darkUploadId === b.darkUploadId && a.darkSchemeUrl === b.darkSchemeUrl
     && a.opacity === b.opacity && a.scrim === b.scrim && a.panelOpacity === b.panelOpacity
     && a.blur === b.blur && a.wallpaperBlur === b.wallpaperBlur && a.fit === b.fit
     && a.offsetX === b.offsetX && a.offsetY === b.offsetY
@@ -533,7 +533,7 @@ export function BackgroundSettingsRow({ t }: BackgroundRowProps) {
   /** Clear both slots and turn the background off. */
   const handleClearAll = (): void => {
     const next: BackgroundSettings = {
-      ...draftRef.current, uploadId: '', url: '', darkUploadId: '', darkUrl: '', enabled: false,
+      ...draftRef.current, uploadId: '', url: '', darkUploadId: '', darkSchemeUrl: '', enabled: false,
     }
     draftRef.current = next
     setDraft(next)

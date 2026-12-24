@@ -21,7 +21,7 @@ const SECTION: BackgroundSettings = {
   uploadId: 'up-abc',
   url: '',
   darkUploadId: '',
-  darkUrl: '',
+  darkSchemeUrl: '',
   opacity: 1,
   scrim: 0.25,
   panelOpacity: 0.15,

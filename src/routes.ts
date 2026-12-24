@@ -44,7 +44,7 @@ const DEFAULTS: BackgroundSettings = {
   uploadId: '',
   url: '',
   darkUploadId: '',
-  darkUrl: '',
+  darkSchemeUrl: '',
   opacity: DEFAULT_OPACITY,
   scrim: DEFAULT_SCRIM,
   panelOpacity: DEFAULT_PANEL_OPACITY,
@@ -314,7 +314,7 @@ export function validateSectionBody(body: Record<string, unknown>, home?: string
     missing: 'upload-not-found',
   })
   if (sourceError !== null) return sourceError
-  const darkSourceError = validateSourcePair(body.darkUrl, body.darkUploadId, home, {
+  const darkSourceError = validateSourcePair(body.darkSchemeUrl, body.darkUploadId, home, {
     url: 'invalid-dark-url',
     uploadId: 'invalid-dark-upload-id',
     exclusive: 'mutually-exclusive-dark-source',
@@ -502,7 +502,7 @@ export function makeBackgroundRoutes(
             // layer (merge of the current known fields + the posted ones)
             // rather than merging blindly: the settings layer keeps unknown
             // keys in the document, so a merge-only write would let legacy
-            // fields (e.g. the pre-0.5 `lightUrl`) linger forever.
+            // fields (e.g. the old lightUrl/darkUrl pair) linger forever.
             const merged = { ...pickKnown(readSection()), ...pickKnown(body) }
             // Exclusivity is a property of the MERGED section, not of the
             // posted body alone: a partial write ({ url } only) over a stored
@@ -513,7 +513,7 @@ export function makeBackgroundRoutes(
               json(res, 400, { ok: false, error: 'mutually-exclusive-source' })
               return
             }
-            if (merged.darkUploadId !== '' && merged.darkUrl !== '') {
+            if (merged.darkUploadId !== '' && merged.darkSchemeUrl !== '') {
               json(res, 400, { ok: false, error: 'mutually-exclusive-dark-source' })
               return
             }

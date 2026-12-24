@@ -30,7 +30,7 @@ const BackgroundSettingsFields = {
   /** Dark-scheme upload id; empty follows the light image. */
   darkUploadId: z.string().default(''),
   /** Dark-scheme image URL; empty follows the light image. */
-  darkUrl: z.string().default(''),
+  darkSchemeUrl: z.string().default(''),
   opacity: z.number().min(OPACITY_MIN).max(OPACITY_MAX).default(DEFAULT_OPACITY),
   scrim: z.number().min(SCRIM_MIN).max(SCRIM_MAX).default(DEFAULT_SCRIM),
   panelOpacity: z.number().min(PANEL_OPACITY_MIN).max(PANEL_OPACITY_MAX).default(DEFAULT_PANEL_OPACITY),

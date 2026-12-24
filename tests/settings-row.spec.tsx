@@ -18,7 +18,7 @@ const SECTION: BackgroundSettings = {
   uploadId: 'up-abc',
   url: '',
   darkUploadId: '',
-  darkUrl: '',
+  darkSchemeUrl: '',
   opacity: 1,
   scrim: 0.25,
   panelOpacity: 0.15,
@@ -196,7 +196,7 @@ describe('BackgroundSettingsRow', () => {
     fireEvent.change(input, { target: { value: 'https://example.com/dark.jpg' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => {
-      expect(persisted.darkUrl).toBe('https://example.com/dark.jpg')
+      expect(persisted.darkSchemeUrl).toBe('https://example.com/dark.jpg')
     })
     // The light slot is untouched by the dark edit.
     expect(persisted.uploadId).toBe('up-abc')
@@ -239,13 +239,13 @@ describe('BackgroundSettingsRow', () => {
     delete document.body.dataset.dsDarkTheme
   })
 
-  it('keeps the dark slot url in the box after a shared-knob save (never writing lightUrl to darkUrl)', async () => {
+  it('keeps the dark slot url in the box after a shared-knob save (never writing lightUrl to darkSchemeUrl)', async () => {
     persisted = {
       ...SECTION,
       uploadId: '',
       url: 'https://example.com/light.jpg',
       darkUploadId: '',
-      darkUrl: 'https://example.com/dark.jpg',
+      darkSchemeUrl: 'https://example.com/dark.jpg',
     }
     await settingsClient.load()
     renderRow()
@@ -263,10 +263,10 @@ describe('BackgroundSettingsRow', () => {
       expect(persisted.opacity).toBe(0.5)
       // The box still mirrors the SELECTED (dark) slot, not the light slot.
       expect(input.value).toBe('https://example.com/dark.jpg')
-      // Pressing Enter afterwards must therefore leave darkUrl intact.
+      // Pressing Enter afterwards must therefore leave darkSchemeUrl intact.
       fireEvent.keyDown(input, { key: 'Enter' })
       await vi.advanceTimersByTimeAsync(50)
-      expect(persisted.darkUrl).toBe('https://example.com/dark.jpg')
+      expect(persisted.darkSchemeUrl).toBe('https://example.com/dark.jpg')
     } finally {
       vi.useRealTimers()
     }

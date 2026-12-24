@@ -148,13 +148,13 @@ describe('validateSectionBody', () => {
   it('accepts a light source and a dark source in the same section', () => {
     const home = freshHome()
     const dark = storeUpload(PNG_BYTES, 'image/png', home).id
-    expect(validateSectionBody({ uploadId: '', url: 'https://example.com/light.jpg', darkUploadId: dark, darkUrl: '' }, home))
+    expect(validateSectionBody({ uploadId: '', url: 'https://example.com/light.jpg', darkUploadId: dark, darkSchemeUrl: '' }, home))
       .toBeNull()
   })
 
   it('rejects a malformed or missing dark source with dark-specific codes', () => {
-    expect(validateSectionBody({ darkUrl: 'file:///x.png' }, freshHome())).toBe('invalid-dark-url')
-    expect(validateSectionBody({ darkUrl: 42 }, freshHome())).toBe('invalid-dark-url')
+    expect(validateSectionBody({ darkSchemeUrl: 'file:///x.png' }, freshHome())).toBe('invalid-dark-url')
+    expect(validateSectionBody({ darkSchemeUrl: 42 }, freshHome())).toBe('invalid-dark-url')
     expect(validateSectionBody({ darkUploadId: '../escape' }, freshHome())).toBe('invalid-dark-upload-id')
     expect(validateSectionBody({ darkUploadId: 'up-' + 'a'.repeat(24) }, freshHome())).toBe('upload-not-found')
   })
@@ -162,7 +162,7 @@ describe('validateSectionBody', () => {
   it('rejects a dark pair that sets both sources at once', () => {
     const home = freshHome()
     const { id } = storeUpload(PNG_BYTES, 'image/png', home)
-    expect(validateSectionBody({ darkUrl: 'https://example.com/d.jpg', darkUploadId: id }, home))
+    expect(validateSectionBody({ darkSchemeUrl: 'https://example.com/d.jpg', darkUploadId: id }, home))
       .toBe('mutually-exclusive-dark-source')
   })
 
@@ -446,7 +446,7 @@ describe('upload pruning (swap / clear deletes the superseded file)', () => {
       const darkFirst = await postUpload(base, PNG_BYTES, 'image/png')
       const darkSecond = await postUpload(base, PNG_BYTES, 'image/png')
       expect(await postSection(base, {
-        enabled: true, uploadId: light, url: '', darkUploadId: darkFirst, darkUrl: '',
+        enabled: true, uploadId: light, url: '', darkUploadId: darkFirst, darkSchemeUrl: '',
       })).toBe(200)
       // Swapping ONLY the dark art must not touch the light upload.
       expect(await postSection(base, { darkUploadId: darkSecond })).toBe(200)
@@ -462,7 +462,7 @@ describe('upload pruning (swap / clear deletes the superseded file)', () => {
       expect(await postSection(base, { enabled: true, uploadId: id, url: '' })).toBe(200)
       // The same bytes now paint only in the dark scheme: still referenced, so
       // the prune must not delete the file the dark slot now serves.
-      expect(await postSection(base, { uploadId: '', url: '', darkUploadId: id, darkUrl: '' })).toBe(200)
+      expect(await postSection(base, { uploadId: '', url: '', darkUploadId: id, darkSchemeUrl: '' })).toBe(200)
       expect(existsSync(pngPath(home, id))).toBe(true)
       const after = await getSection(base)
       expect(after.uploadId).toBe('')
@@ -501,11 +501,11 @@ describe('merged-section source exclusivity (partial writes included)', () => {
   it('rejects a partial write that would leave both DARK sources set after merging', async () => {
     await withServer(async (base, home) => {
       const id = await postUpload(base, PNG_BYTES, 'image/png')
-      expect(await postSection(base, { enabled: true, darkUploadId: id, darkUrl: '' })).toBe(200)
-      expect(await postSection(base, { darkUrl: 'https://example.com/d.jpg' })).toBe(400)
+      expect(await postSection(base, { enabled: true, darkUploadId: id, darkSchemeUrl: '' })).toBe(200)
+      expect(await postSection(base, { darkSchemeUrl: 'https://example.com/d.jpg' })).toBe(400)
       const after = await getSection(base)
       expect(after.darkUploadId).toBe(id)
-      expect(after.darkUrl).toBe('')
+      expect(after.darkSchemeUrl).toBe('')
       expect(existsSync(pngPath(home, id))).toBe(true)
     })
   })
@@ -523,12 +523,10 @@ describe('merged-section source exclusivity (partial writes included)', () => {
 })
 
 describe('section write scrubs legacy unknown fields', () => {
-  /** A user document written by an older plugin version: carries fields the
-   *  current schema has no counterpart for (the old `lightUrl` pair; `darkUrl`
-   *  IS a live field now, so the second probe uses a name that never was). */
+  /** A user document written by an older plugin version: carries lightUrl/darkUrl. */
   const legacyInitial = {
     [BACKGROUND_SETTINGS_NAMESPACE]: {
-      enabled: true, lightUrl: '', darkSchemeUrl: '', opacity: 0.6,
+      enabled: true, lightUrl: '', darkUrl: '', opacity: 0.6,
       uploadId: '', url: '', scrim: 0.4, panelOpacity: 0.3,
       blur: 3, wallpaperBlur: 0, fit: 'cover',
     },
@@ -540,13 +538,13 @@ describe('section write scrubs legacy unknown fields', () => {
     await withServer(async (base) => {
       const before = await getSection(base)
       expect(before).toHaveProperty('lightUrl')
-      expect(before).toHaveProperty('darkSchemeUrl')
+      expect(before).toHaveProperty('darkUrl')
 
       expect(await postSection(base, { enabled: true, uploadId: '', url: '', opacity: 0.5 })).toBe(200)
 
       const after = await getSection(base)
       expect(after).not.toHaveProperty('lightUrl')
-      expect(after).not.toHaveProperty('darkSchemeUrl')
+      expect(after).not.toHaveProperty('darkUrl')
       expect(after.opacity).toBe(0.5)
     }, legacyInitial)
   })

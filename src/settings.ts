@@ -10,7 +10,7 @@ export const BACKGROUND_SETTINGS_NAMESPACE = 'ui-background'
  * write), so the write path strips everything outside this list.
  */
 export const BACKGROUND_SETTINGS_FIELDS = [
-  'enabled', 'uploadId', 'url', 'darkUploadId', 'darkUrl', 'opacity', 'scrim',
+  'enabled', 'uploadId', 'url', 'darkUploadId', 'darkSchemeUrl', 'opacity', 'scrim',
   'panelOpacity', 'blur', 'wallpaperBlur', 'fit', 'offsetX', 'offsetY', 'timeline',
 ] as const
 
@@ -92,7 +92,7 @@ export type BackgroundScheme = 'light' | 'dark'
 function ownSourceUrl(settings: BackgroundSettings, uploadBase: string, scheme: BackgroundScheme): string {
   const uploadId = scheme === 'dark' ? settings.darkUploadId : settings.uploadId
   if (uploadId !== '') return `${uploadBase}/image/${uploadId}`
-  return scheme === 'dark' ? settings.darkUrl : settings.url
+  return scheme === 'dark' ? settings.darkSchemeUrl : settings.url
 }
 
 /**
@@ -122,7 +122,7 @@ export function backgroundSourceUrl(
  */
 export function hasOwnSource(settings: BackgroundSettings, scheme: BackgroundScheme): boolean {
   return scheme === 'dark'
-    ? settings.darkUploadId !== '' || settings.darkUrl !== ''
+    ? settings.darkUploadId !== '' || settings.darkSchemeUrl !== ''
     : settings.uploadId !== '' || settings.url !== ''
 }
 
@@ -162,7 +162,7 @@ export interface BackgroundSettings {
   /** Dark-scheme local upload id; empty means "follow the light image". */
   darkUploadId: string
   /** Dark-scheme remote image URL; empty means "follow the light image". */
-  darkUrl: string
+  darkSchemeUrl: string
   /** Background image opacity (0..1); the image fades toward the surface color. */
   opacity: number
   /** Readability scrim strength (0..1) layered between the art and the UI. */
