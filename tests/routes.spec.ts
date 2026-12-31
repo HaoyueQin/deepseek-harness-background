@@ -13,7 +13,6 @@ import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join as joinPath, resolve as resolvePath } from 'node:path'
-import type { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import { resolveHarnessHome } from '../src/harness-home.ts'
 import {
   makeBackgroundRoutes, pluginHome, readBackgroundSection, storeUpload, validateSectionBody,
