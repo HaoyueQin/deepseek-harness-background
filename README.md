@@ -55,7 +55,8 @@ See [Architecture & internals](docs/ARCHITECTURE.md) for the full frosted-glass 
 
 | Plugin release | Supported dsh versions |
 | --- | --- |
-| **0.7.0** | **dsh 0.1.2-rc.1 and 0.1.3-alpha.x (verified on alpha.2), plus 0.1.5-alpha.1/alpha.2/rc.1/rc.2 (verified on rc.2), 0.1.6-alpha.1/alpha.2, 0.1.7-alpha.1/alpha.2/rc.1/rc.2 (verified on rc.2), 0.2.0-rc.1 (verified on rc.1), 0.2.0-rc.2 (verified on rc.2), 0.3.0-rc.5 (verified on rc.5) and 0.4.0-rc.2 (verified on rc.2)** |
+| **0.7.1** | **dsh 0.1.2-rc.1 and 0.1.3-alpha.x (verified on alpha.2), plus 0.1.5-alpha.1/alpha.2/rc.1/rc.2 (verified on rc.2), 0.1.6-alpha.1/alpha.2, 0.1.7-alpha.1/alpha.2/rc.1/rc.2 (verified on rc.2), 0.2.0-rc.1 (verified on rc.1), 0.2.0-rc.2 (verified on rc.2), 0.3.0-rc.5 (verified on rc.5) and 0.4.0-rc.2 (verified on rc.2)** |
+| 0.7.0 | dsh 0.1.2-rc.1 and 0.1.3-alpha.x, plus 0.1.5-alpha.1/alpha.2/rc.1/rc.2 and 0.1.6-alpha.1/alpha.2, 0.1.7-alpha.1/alpha.2/rc.1/rc.2 and 0.2.0-rc.1/rc.2, 0.3.0-rc.5 |
 | 0.6.1 | dsh 0.1.2-rc.1 and 0.1.3-alpha.x, plus 0.1.5-alpha.1/alpha.2/rc.1/rc.2 and 0.1.6-alpha.1/alpha.2, 0.1.7-alpha.1/alpha.2/rc.1/rc.2 and 0.2.0-rc.1/rc.2 |
 | 0.6.0 | dsh 0.1.2-rc.1 and 0.1.3-alpha.x, plus 0.1.5-alpha.1/alpha.2/rc.1/rc.2 and 0.1.6-alpha.1/alpha.2, 0.1.7-alpha.1/alpha.2/rc.1/rc.2 and 0.2.0-rc.1 |
 | 0.5.6 | dsh 0.1.2-rc.1 and 0.1.3-alpha.x, plus 0.1.5-alpha.1/alpha.2/rc.1/rc.2 and 0.1.6-alpha.1/alpha.2, 0.1.7-alpha.1/alpha.2/rc.1/rc.2 |
